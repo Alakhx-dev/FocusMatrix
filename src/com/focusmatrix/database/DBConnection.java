@@ -10,14 +10,20 @@ import java.sql.SQLException;
  */
 public class DBConnection {
 
-    private static final String DB_URL = "jdbc:mysql://localhost:3306/focusmatrix_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true";
-    private static final String DB_USER = "root";
-    private static final String DB_PASS = "Haish@989";
+    private static final String DB_URL = getConfig("FOCUSMATRIX_DB_URL",
+            "jdbc:mysql://localhost:3306/focusmatrix_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true");
+    private static final String DB_USER = getConfig("FOCUSMATRIX_DB_USER", "root");
+    private static final String DB_PASS = getConfig("FOCUSMATRIX_DB_PASS", "Haish@989");
 
     private static Connection connection = null;
 
     // Private constructor prevents external instantiation (Singleton)
     private DBConnection() {}
+
+    private static String getConfig(String envKey, String defaultValue) {
+        String env = System.getenv(envKey);
+        return (env != null && !env.trim().isEmpty()) ? env.trim() : defaultValue;
+    }
 
     /**
      * Retrieves or initializes the active singleton JDBC connection
