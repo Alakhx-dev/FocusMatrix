@@ -8,7 +8,18 @@
 CREATE DATABASE IF NOT EXISTS focusmatrix_db;
 USE focusmatrix_db;
 
--- 2. Create Tasks Table (Primary Entity)
+-- 2. Create Users Table (Profile, Gamification XP & Streak Persistence)
+CREATE TABLE IF NOT EXISTS users (
+    user_id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(80) NOT NULL UNIQUE,
+    email VARCHAR(120) NOT NULL,
+    role VARCHAR(60) DEFAULT 'Developer',
+    streak_days INT DEFAULT 1,
+    total_xp INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. Create Tasks Table (Primary Entity)
 CREATE TABLE IF NOT EXISTS tasks (
     task_id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(150) NOT NULL,
@@ -34,7 +45,11 @@ CREATE TABLE IF NOT EXISTS timelogs (
     FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
 );
 
--- 4. Sample Seed Data for Review Verification (2 Tasks per Quadrant)
+-- 5. Sample Seed Data for Review Verification (Users + 2 Tasks per Quadrant)
+INSERT IGNORE INTO users (user_id, username, email, role, streak_days, total_xp) VALUES
+(1, 'harsh152005', 'harsh.25scse1010124@galgotiasuniversity.ac.in', 'CEO & Product Head', 5, 650),
+(2, 'AryanScript', 'team.bytebuilder@galgotiasuniversity.ac.in', 'Documentation & Core QA', 4, 520);
+
 INSERT INTO tasks (task_id, title, description, deadline, importance, urgency, quadrant, priority_score, status) VALUES
 (1, 'Submit Review 1 Presentation & Demo', 'Upload 7-slide PDF and video presentation walkthrough on portal', NOW() + INTERVAL 1 DAY, 5, 5, 'Q1', 30.0, 'IN_PROGRESS'),
 (2, 'Fix Matrix Drag-and-Drop Prioritization', 'Verify algorithmic quadrant re-triage on drop', NOW() + INTERVAL 1 DAY, 5, 4, 'Q1', 28.0, 'PENDING'),

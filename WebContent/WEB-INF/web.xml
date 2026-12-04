@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
+         version="4.0">
+
+    <display-name>FocusMatrix — Time Management &amp; Task Prioritization System</display-name>
+    <description>Review 2 Servlet &amp; JDBC Web Application (Team Byte Builder)</description>
+
+    <welcome-file-list>
+        <welcome-file>index.html</welcome-file>
+    </welcome-file-list>
+
+    <servlet>
+        <servlet-name>TaskServlet</servlet-name>
+        <servlet-class>com.focusmatrix.servlet.TaskServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>TaskServlet</servlet-name>
+        <url-pattern>/api/tasks</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>TaskStatusServlet</servlet-name>
+        <servlet-class>com.focusmatrix.servlet.TaskStatusServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>TaskStatusServlet</servlet-name>
+        <url-pattern>/api/tasks/status</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>SprintServlet</servlet-name>
+        <servlet-class>com.focusmatrix.servlet.SprintServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>SprintServlet</servlet-name>
+        <url-pattern>/api/sprint</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>TimeLogServlet</servlet-name>
+        <servlet-class>com.focusmatrix.servlet.TimeLogServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>TimeLogServlet</servlet-name>
+        <url-pattern>/api/timelogs</url-pattern>
+    </servlet-mapping>
+
+</web-app>

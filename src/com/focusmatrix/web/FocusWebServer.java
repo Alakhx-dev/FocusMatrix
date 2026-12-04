@@ -1,12 +1,17 @@
 package com.focusmatrix.web;
 
-import com.focusmatrix.database.TaskDAO;
-import com.focusmatrix.model.Task;
-import com.focusmatrix.model.TimeLog;
+import com.focusmatrix.servlet.SprintServlet;
+import com.focusmatrix.servlet.TaskServlet;
+import com.focusmatrix.servlet.TaskStatusServlet;
+import com.focusmatrix.servlet.TimeLogServlet;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
+import javax.servlet.ServletException;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -14,227 +19,177 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.sql.SQLException;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
- * FocusWebServer (Servlets & Web Integration - Rubric: 7 Marks)
- * High-performance Java Web Server providing REST APIs and static web hosting.
- * Connects the web frontend (index.html) with MySQL via JDBC TaskDAO.
+ * FocusWebServer (Review 2: Embedded Servlet Container & Static Web Server)
+ * Dispatches HTTP endpoints directly through standard Java HttpServlet subclasses
+ * (TaskServlet, TaskStatusServlet, SprintServlet, TimeLogServlet).
  */
 public class FocusWebServer {
 
     private static final int PORT = 8080;
-    private static final TaskDAO taskDAO = new TaskDAO();
     private static Path webRootDir;
 
     public static void main(String[] args) throws IOException {
         webRootDir = Paths.get(".").toAbsolutePath().normalize();
-        
+
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
 
-        // API Endpoints (Servlets)
-        server.createContext("/api/tasks", new TasksHandler());
-        server.createContext("/api/tasks/status", new TaskStatusHandler());
-        server.createContext("/api/sprint", new SprintHandler());
-        server.createContext("/api/timelogs", new TimeLogsHandler());
+        // Register Standard Java Servlets via embedded Servlet Container Bridge
+        try {
+            server.createContext("/api/tasks", new ServletBridgeHandler(new TaskServlet()));
+            server.createContext("/api/tasks/status", new ServletBridgeHandler(new TaskStatusServlet()));
+            server.createContext("/api/sprint", new ServletBridgeHandler(new SprintServlet()));
+            server.createContext("/api/timelogs", new ServletBridgeHandler(new TimeLogServlet()));
+        } catch (ServletException e) {
+            throw new IOException("Failed to initialize FocusMatrix Servlets", e);
+        }
 
         // Static Web Resource Handler (Serves index.html, style.css, assets)
         server.createContext("/", new StaticFileHandler());
 
-        server.setExecutor(null); // Default single-thread executor or pool
+        server.setExecutor(null);
         System.out.println("====================================================================");
-        System.out.println("🚀 FocusMatrix Java Web Server Started Successfully!");
+        System.out.println("🚀 FocusMatrix Java Servlet Container Started Successfully!");
         System.out.println("🌐 URL: http://localhost:" + PORT);
-        System.out.println("🗄️ Database: MySQL 8.0 (focusmatrix_db via JDBC TaskDAO)");
+        System.out.println("🧩 Servlets Loaded: TaskServlet, TaskStatusServlet, SprintServlet, TimeLogServlet");
+        System.out.println("🗄️ Database: MySQL 8.0 (focusmatrix_db via JDBC DAOs)");
         System.out.println("====================================================================");
         server.start();
     }
 
     /**
-     * Handles /api/tasks [GET, POST, DELETE, OPTIONS]
+     * Bridges JDK HttpExchange directly to javax.servlet.http.HttpServlet.service().
      */
-    static class TasksHandler implements HttpHandler {
+    static class ServletBridgeHandler implements HttpHandler {
+        private final HttpServlet servlet;
+
+        ServletBridgeHandler(HttpServlet servlet) throws ServletException {
+            this.servlet = servlet;
+            this.servlet.init();
+        }
+
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            addCorsHeaders(exchange);
-            String method = exchange.getRequestMethod().toUpperCase();
-
-            if ("OPTIONS".equals(method)) {
-                exchange.sendResponseHeaders(204, -1);
-                return;
-            }
+            HttpServletRequest req = new ExchangeServletRequest(exchange);
+            ExchangeServletResponse resp = new ExchangeServletResponse();
 
             try {
-                if ("GET".equals(method)) {
-                    List<Task> tasks = taskDAO.getAllTasks();
-                    StringBuilder json = new StringBuilder("[");
-                    for (int i = 0; i < tasks.size(); i++) {
-                        Task t = tasks.get(i);
-                        if (i > 0) json.append(",");
-                        json.append(taskToJson(t));
-                    }
-                    json.append("]");
-                    sendJsonResponse(exchange, 200, json.toString());
-
-                } else if ("POST".equals(method)) {
-                    String body = readBody(exchange);
-                    Map<String, String> params = parseJsonOrForm(body);
-
-                    String title = params.getOrDefault("title", "New Task");
-                    String desc = params.containsKey("description") ? params.get("description") : params.getOrDefault("desc", "");
-                    int imp = 3;
-                    try {
-                        imp = Integer.parseInt(params.containsKey("importance") ? params.get("importance") : params.getOrDefault("imp", "3"));
-                    } catch (NumberFormatException ignored) {}
-
-                    int urg = 3;
-                    try {
-                        urg = Integer.parseInt(params.containsKey("urgency") ? params.get("urgency") : params.getOrDefault("urg", "3"));
-                    } catch (NumberFormatException ignored) {}
-                    
-                    String dlStr = params.get("deadline");
-                    LocalDateTime dl = LocalDateTime.now().plusDays(2);
-                    if (dlStr != null && !dlStr.trim().isEmpty()) {
-                        try {
-                            String clean = dlStr.trim().replace("Z", "");
-                            if (clean.length() == 10) {
-                                clean += "T23:59:59";
-                            } else {
-                                clean = clean.replace(" ", "T");
-                            }
-                            dl = LocalDateTime.parse(clean);
-                        } catch (Exception ignored) {}
-                    }
-
-                    Task t = new Task(0, title, desc, dl, imp, urg);
-                    boolean ok = taskDAO.createTask(t);
-                    if (ok) {
-                        sendJsonResponse(exchange, 201, taskToJson(t));
-                    } else {
-                        sendJsonResponse(exchange, 500, "{\"error\":\"Failed to save task to MySQL\"}");
-                    }
-
-                } else if ("DELETE".equals(method)) {
-                    String query = exchange.getRequestURI().getQuery();
-                    int id = parseQueryParam(query, "id");
-                    if (id > 0) {
-                        taskDAO.deleteTask(id);
-                        sendJsonResponse(exchange, 200, "{\"success\":true,\"deletedId\":" + id + "}");
-                    } else {
-                        sendJsonResponse(exchange, 400, "{\"error\":\"Missing or invalid task id\"}");
-                    }
-                } else {
-                    exchange.sendResponseHeaders(405, -1);
-                }
+                servlet.service(req, resp);
             } catch (Exception e) {
-                e.printStackTrace();
-                sendJsonResponse(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+                resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                resp.setContentType("application/json");
+                resp.getWriter().write("{\"error\":\"" + e.getMessage() + "\"}");
+                resp.getWriter().flush();
             }
+
+            resp.writeTo(exchange);
         }
     }
 
-    /**
-     * Handles /api/tasks/status [POST, PUT] (Updates status to COMPLETED / IN_PROGRESS)
-     */
-    static class TaskStatusHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            addCorsHeaders(exchange);
-            String method = exchange.getRequestMethod().toUpperCase();
+    static class ExchangeServletRequest implements HttpServletRequest {
+        private final HttpExchange exchange;
+        private final Map<String, String[]> params;
+        private final Map<String, Object> attributes = new HashMap<>();
+        private final byte[] cachedBody;
 
-            if ("OPTIONS".equals(method)) {
-                exchange.sendResponseHeaders(204, -1);
-                return;
-            }
-
-            try {
-                if ("POST".equals(method) || "PUT".equals(method)) {
-                    String body = readBody(exchange);
-                    Map<String, String> params = parseJsonOrForm(body);
-                    int id = Integer.parseInt(params.getOrDefault("id", "0"));
-                    String status = params.getOrDefault("status", "COMPLETED");
-
-                    if (id > 0) {
-                        taskDAO.updateTaskStatus(id, status);
-                        sendJsonResponse(exchange, 200, "{\"success\":true,\"id\":" + id + ",\"status\":\"" + status + "\"}");
-                    } else {
-                        sendJsonResponse(exchange, 400, "{\"error\":\"Invalid task ID\"}");
-                    }
-                } else {
-                    exchange.sendResponseHeaders(405, -1);
+        ExchangeServletRequest(HttpExchange exchange) throws IOException {
+            this.exchange = exchange;
+            this.params = parseQueryParams(exchange.getRequestURI().getRawQuery());
+            try (InputStream is = exchange.getRequestBody();
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
                 }
-            } catch (Exception e) {
-                e.printStackTrace();
-                sendJsonResponse(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+                this.cachedBody = baos.toByteArray();
             }
+        }
+
+        @Override public String getMethod() { return exchange.getRequestMethod(); }
+        @Override public String getRequestURI() { return exchange.getRequestURI().getPath(); }
+        @Override public String getQueryString() { return exchange.getRequestURI().getRawQuery(); }
+
+        @Override
+        public String getParameter(String name) {
+            String[] values = params.get(name);
+            return (values != null && values.length > 0) ? values[0] : null;
+        }
+
+        @Override public Map<String, String[]> getParameterMap() { return Collections.unmodifiableMap(params); }
+        @Override public String getHeader(String name) { return exchange.getRequestHeaders().getFirst(name); }
+        @Override public Enumeration<String> getHeaderNames() { return Collections.enumeration(exchange.getRequestHeaders().keySet()); }
+        @Override public String getContentType() { return getHeader("Content-Type"); }
+
+        @Override
+        public BufferedReader getReader() {
+            return new BufferedReader(new InputStreamReader(new ByteArrayInputStream(cachedBody), StandardCharsets.UTF_8));
+        }
+
+        @Override public Object getAttribute(String name) { return attributes.get(name); }
+        @Override public void setAttribute(String name, Object value) { attributes.put(name, value); }
+
+        private static Map<String, String[]> parseQueryParams(String query) {
+            Map<String, String[]> map = new HashMap<>();
+            if (query == null || query.isEmpty()) return map;
+            for (String pair : query.split("&")) {
+                String[] kv = pair.split("=", 2);
+                if (kv.length == 2) {
+                    String k = URLDecoder.decode(kv[0], StandardCharsets.UTF_8);
+                    String v = URLDecoder.decode(kv[1], StandardCharsets.UTF_8);
+                    map.put(k, new String[]{v});
+                }
+            }
+            return map;
         }
     }
 
-    /**
-     * Handles /api/sprint [POST] (Logs completed Pomodoro sprint)
-     */
-    static class SprintHandler implements HttpHandler {
+    static class ExchangeServletResponse implements HttpServletResponse {
+        private int status = SC_OK;
+        private String contentType = "text/plain";
+        private String encoding = "UTF-8";
+        private final Map<String, String> headers = new LinkedHashMap<>();
+        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private PrintWriter writer;
+
+        @Override public void setStatus(int sc) { this.status = sc; }
+        @Override public int getStatus() { return status; }
+        @Override public void setContentType(String type) { this.contentType = type; }
+        @Override public void setCharacterEncoding(String charset) { this.encoding = charset; }
+        @Override public void setHeader(String name, String value) { headers.put(name, value); }
+
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            addCorsHeaders(exchange);
-            String method = exchange.getRequestMethod().toUpperCase();
-
-            if ("OPTIONS".equals(method)) {
-                exchange.sendResponseHeaders(204, -1);
-                return;
+        public PrintWriter getWriter() {
+            if (writer == null) {
+                writer = new PrintWriter(new OutputStreamWriter(buffer, StandardCharsets.UTF_8), true);
             }
-
-            try {
-                if ("POST".equals(method)) {
-                    String body = readBody(exchange);
-                    Map<String, String> params = parseJsonOrForm(body);
-
-                    int taskId = Integer.parseInt(params.getOrDefault("taskId", "1"));
-                    int mins = Integer.parseInt(params.getOrDefault("durationMinutes", "25"));
-                    String sessionType = params.getOrDefault("sessionType", "FOCUS");
-
-                    TimeLog log = new TimeLog(0, taskId, LocalDateTime.now(), mins, sessionType);
-                    taskDAO.logTimeSession(log);
-
-                    sendJsonResponse(exchange, 201, "{\"success\":true,\"logId\":" + log.getLogId() + ",\"mins\":" + mins + "}");
-                } else {
-                    exchange.sendResponseHeaders(405, -1);
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-                sendJsonResponse(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
-            }
+            return writer;
         }
-    }
 
-    /**
-     * Handles /api/timelogs [GET]
-     */
-    static class TimeLogsHandler implements HttpHandler {
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            addCorsHeaders(exchange);
-            if ("OPTIONS".equals(exchange.getRequestMethod())) {
-                exchange.sendResponseHeaders(204, -1);
+        public OutputStream getOutputStream() {
+            return buffer;
+        }
+
+        void writeTo(HttpExchange exchange) throws IOException {
+            if (writer != null) {
+                writer.flush();
+            }
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                exchange.getResponseHeaders().set(entry.getKey(), entry.getValue());
+            }
+            exchange.getResponseHeaders().set("Content-Type", contentType + "; charset=" + encoding);
+
+            byte[] bytes = buffer.toByteArray();
+            if (status == SC_NO_CONTENT) {
+                exchange.sendResponseHeaders(status, -1);
                 return;
             }
-
-            try {
-                List<TimeLog> logs = taskDAO.getAllTimeLogs();
-                StringBuilder json = new StringBuilder("[");
-                for (int i = 0; i < logs.size(); i++) {
-                    TimeLog l = logs.get(i);
-                    if (i > 0) json.append(",");
-                    json.append(String.format("{\"logId\":%d,\"taskId\":%d,\"durationMinutes\":%d,\"sessionType\":\"%s\",\"startTime\":\"%s\"}",
-                            l.getLogId(), l.getTaskId(), l.getDurationMinutes(), l.getSessionType(), l.getStartTime()));
-                }
-                json.append("]");
-                sendJsonResponse(exchange, 200, json.toString());
-            } catch (Exception e) {
-                sendJsonResponse(exchange, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
             }
         }
     }
@@ -272,106 +227,5 @@ public class FocusWebServer {
                 exchange.sendResponseHeaders(404, -1);
             }
         }
-    }
-
-    // ==================== HELPER METHODS ====================
-    private static void addCorsHeaders(HttpExchange exchange) {
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-    }
-
-    private static void sendJsonResponse(HttpExchange exchange, int statusCode, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.sendResponseHeaders(statusCode, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
-        }
-    }
-
-    private static String readBody(HttpExchange exchange) throws IOException {
-        try (InputStream is = exchange.getRequestBody();
-             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = is.read(buf)) != -1) {
-                baos.write(buf, 0, n);
-            }
-            return baos.toString(StandardCharsets.UTF_8);
-        }
-    }
-
-    private static Map<String, String> parseJsonOrForm(String body) {
-        Map<String, String> map = new HashMap<>();
-        if (body == null || body.trim().isEmpty()) return map;
-
-        body = body.trim();
-        if (body.startsWith("{") && body.endsWith("}")) {
-            // Lightweight JSON Parser for basic fields
-            String inner = body.substring(1, body.length() - 1);
-            String[] pairs = inner.split(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)");
-            for (String p : pairs) {
-                String[] kv = p.split(":", 2);
-                if (kv.length == 2) {
-                    String k = kv[0].trim().replace("\"", "");
-                    String v = kv[1].trim();
-                    if (v.startsWith("\"") && v.endsWith("\"")) {
-                        v = v.substring(1, v.length() - 1);
-                    }
-                    map.put(k, v);
-                }
-            }
-        } else {
-            // URL Encoded form parser
-            String[] pairs = body.split("&");
-            for (String pair : pairs) {
-                String[] kv = pair.split("=");
-                if (kv.length == 2) {
-                    map.put(URLDecoder.decode(kv[0], StandardCharsets.UTF_8),
-                            URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
-                }
-            }
-        }
-        return map;
-    }
-
-    private static int parseQueryParam(String query, String paramName) {
-        if (query == null) return 0;
-        for (String pair : query.split("&")) {
-            String[] kv = pair.split("=");
-            if (kv.length == 2 && kv[0].equals(paramName)) {
-                try {
-                    return Integer.parseInt(kv[1]);
-                } catch (NumberFormatException e) {
-                    return 0;
-                }
-            }
-        }
-        return 0;
-    }
-
-    private static String taskToJson(Task t) {
-        DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        return String.format(
-            "{\"id\":%d,\"title\":\"%s\",\"desc\":\"%s\",\"deadline\":\"%s\",\"imp\":%d,\"urg\":%d,\"q\":\"%s\",\"sc\":%.1f,\"done\":%s}",
-            t.getTaskId(),
-            escapeJson(t.getTitle()),
-            escapeJson(t.getDescription()),
-            t.getDeadline() != null ? t.getDeadline().format(dtf) : "",
-            t.getImportance(),
-            t.getUrgency(),
-            t.getQuadrant().toLowerCase(),
-            t.getPriorityScore(),
-            "COMPLETED".equalsIgnoreCase(t.getStatus())
-        );
-    }
-
-    private static String escapeJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r");
     }
 }
