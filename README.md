@@ -36,6 +36,7 @@ FocusMatrix helps students and developers manage tasks, decide what to work on f
 | **Anshu** (`anshubksc90_tech`) | Project team member; add the specific modules or tasks you completed here. |
 | **Harsh** (`harsh152005`) | Lead Developer and System Architect; add or confirm module ownership here. |
 | **Aryan** (`AryanScript`) | Documentation and collaboration QA; add or confirm module ownership here. |
+| **Alakh Niranjan** (`Alakhx-dev`) | Project team member. |
 
 ## Pull Request
 
